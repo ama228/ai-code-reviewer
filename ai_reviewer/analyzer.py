@@ -49,6 +49,7 @@ class CodeAnalyzer:
         self._checks.append(("eval_usage", self._check_eval_usage))
         self._checks.append(("star_import", self._check_star_import))
         self._checks.append(("assert_usage", self._check_assert_in_non_test))
+        self._checks.append(("complexity", self._check_function_complexity))
 
     def analyze(self, code: str, filename: str = "<string>") -> list[Issue]:
         """Analyze Python source code and return found issues."""
@@ -155,4 +156,36 @@ class CodeAnalyzer:
                     message="Assert statements are removed with python -O flag",
                     suggestion="Use proper error handling for production validation",
                 ))
+        return issues
+
+    def _count_branches(self, node: ast.AST) -> int:
+        """Count branches in an AST subtree (if/elif/for/while/try/with)."""
+        count = 0
+        for child in ast.walk(node):
+            if isinstance(child, (ast.If, ast.For, ast.While, ast.Try,
+                                  ast.With, ast.ExceptHandler)):
+                count += 1
+        return count
+
+    def _check_function_complexity(self, tree: ast.AST, lines: list[str]) -> list[Issue]:
+        """Flag functions that are too complex (high cyclomatic-ish complexity).
+
+        Counts branches (if/for/while/try/except/with) inside each
+        function. Anything over 10 is getting hard to follow.
+        """
+        issues = []
+        threshold = 10
+
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                branches = self._count_branches(node)
+                if branches > threshold:
+                    issues.append(Issue(
+                        line=node.lineno,
+                        column=node.col_offset,
+                        severity="warning",
+                        category="style",
+                        message=f"Function '{node.name}' has high complexity ({branches} branches)",
+                        suggestion=f"Consider breaking it into smaller functions (threshold: {threshold})",
+                    ))
         return issues
